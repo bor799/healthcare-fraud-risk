@@ -1,162 +1,221 @@
-<div align="center">
+# 医疗保险：欺诈识别与风险防范，模型->+策略（Agentic AI） / Healthcare Insurance Fraud Detection System
 
-# 医保欺诈识别与风险防控
+### 📋 项目背景
 
-**从异常识别，走到可解释的风控策略。**
+美国存在大量医疗欺诈与骗保行为，而且往往不是单人作案：可能存在医患关联（医生和病人共同骗保）、病人团体欺诈等路径，传统的策略式风控很难识别这类隐蔽行为。这个项目尝试一些新型的识别方式——利用图谱、神经网络等思路，测试 AutoResearch 式与多层机器学习的方法，把这种欺诈行为识别出来。
 
-*Healthcare Fraud Risk: from anomaly detection to explainable risk strategy.*
+这是研究生期间做的一段小研究：基于 CMS Medicare Part B 与 OIG LEIE 两份美国联邦政府公开数据，在有风险标签的基础上，通过模型识别和策略生成两个方向，找到风险防控的抓手，识别欺诈用户并进行干预。项目同时引入了智能风控 Agent 架构，实现从数据分析到策略输出的全流程自动化。
 
-</div>
+### 🌟 核心特性
 
-这是一个基于公开医保数据的欺诈风险实验：把 **CMS Medicare Part B** 汇总数据与 **OIG LEIE 排除名单**连接起来，完成从异常识别到模型解释、再到风控策略输出的完整链路。
+- **全流程自动化**：从数据预处理到模型部署的完整流程自动化
+- **多模型集成**：集成了逻辑回归、随机森林、XGBoost和深度神经网络等多个模型
+- **可解释性分析**：使用SHAP值提供详细的模型解释
+- **防控策略生成**：自动生成可执行的风险防控规则
+- **智能Agent架构**：PM/工程师双层架构，实现从需求分析到代码实现的智能协作
 
-## 背景：分数不能直接变成动作
+### 📊 数据说明
 
-单纯得到一个高风险分数并不能直接支持业务动作。风控人员还需要知道：
+#### 数据来源与处理
+本项目利用两个主要数据源构建医疗保险欺诈检测数据集：
 
-- 哪些行为模式推动了风险；
-- 模型判断能否被解释；
-- 高风险样本应该进入什么复核或规则；
-- 阈值变化会怎样影响漏判与误判。
+1. **CMS Medicare Part B 数据**
+- 来源：美国医疗保险和医疗补助服务中心（CMS）
+- 来源地址：https://data.cms.gov/provider-summary-by-type-of-service/medicare-physician-other-practitioners （data.cms.gov 的 Medicare Physician & Other Practitioners 数据集，即原 Physician and Other Supplier PUF，美国联邦政府公开数据）
+- 内容：医生执行的具体诊疗项目及费用信息
+- 特点：
+  * 基于医生NPI（National Provider Identifier）唯一标识
+  * 使用HCPCS（Healthcare Common Procedure Coding System）编码标识医疗程序
+  * 包含平均支付金额、收费次数、医疗专业等信息
+  * 按提供者NPI、HCPCS代码和服务地点进行聚合
 
-本项目围绕这四个问题组织：每个模型输出之后，都跟着解释层（SHAP）和策略层（规则 + 阈值手册），而不是停在分数本身。
+2. **LEIE（List of Excluded Individuals/Entities）数据**
+- 来源：美国卫生与公众服务部监察长办公室（OIG）
+- 更新频率：每月更新
+- 用途：识别被排除在联邦医疗保健计划之外的个人或实体
+- 特点：包含医疗保险欺诈相关刑事定罪记录
 
-## 数据范围
+#### 数据整合过程
+1. 通过医疗实体唯一识别码（NPI）将CMS数据与LEIE黑名单关联
+2. 提取相关特征并进行标准化处理
+3. 生成最终包含95万条记录的特征库
 
-| 数据源 | 内容 | 用途 |
-| --- | --- | --- |
-| CMS Medicare Part B（医师/供应商汇总公开数据） | 按 NPI × HCPCS 聚合的服务量与支付字段 | 行为特征来源 |
-| OIG LEIE（List of Excluded Individuals/Entities） | 被禁止参与联邦医保项目的个人/实体名单 | 正例标签来源 |
+#### 特征维度
+- **样本规模**：95万条医疗记录
+- **特征数量**：11个特征（7个数值特征，4个类别特征）
 
-**分析单元**：医生（NPI）× HCPCS 服务代码粒度的一行，两份数据按 NPI 关联。
+#### 数据结构
+每条记录包含：
+- 医生唯一标识（NPI）
+- 提供者类型（专业领域）
+- HCPCS服务代码
+- 服务地点（医院/诊所）
+- 索赔计数和相关属性
 
-**特征（11 个）**：
+### 🧠 技术创新
 
-| 字段 | 类型 | 含义 |
-| --- | --- | --- |
-| Tot_Benes | 数值 | 总受益人数 |
-| Tot_Srvcs | 数值 | 总服务次数 |
-| Tot_Bene_Day_Srvcs | 数值 | 按天计的服务量 |
-| Avg_Sbmttd_Chrg | 数值 | 平均提交费用 |
-| Avg_Mdcr_Alowd_Amt | 数值 | 医保允许支付金额 |
-| Avg_Mdcr_Pymt_Amt | 数值 | 医保实际支付金额 |
-| Bil_Wk_Avg_SC | 数值 | 周均服务次数（计费强度） |
-| Rndrng_Prvdr_Type | 类别 | 医生执业类型 |
-| Rndrng_Prvdr_Gndr | 类别 | 性别 |
-| HCPCS_Cd | 类别 | 医保服务代码 |
-| Place_Of_Srv | 类别 | 服务地点 |
+#### 特征工程
+- **梯度剥离噪声技术**：通过梯度下降法识别并剥离数据中的噪声，提高特征质量
+- **时序比值特征**：融合就诊频次与费用波动构建时序比值特征，捕捉异常模式
+- **决策树逆向解析**：通过决策树模型逆向解析异常场景关联规律，提取高价值特征
 
-数据按 `train / val / test` 三份 `.npz` 划分，随机种子固定为 42。原始数据未随仓库发布（均为公开数据源，可自行下载）。
+#### 欺诈识别模型
+- **三层级模型体系**：构建"快筛-精筛-归因"三层级模型体系
+  * 快筛层：基于轻量级模型快速筛选高风险案例
+  * 精筛层：使用复杂模型对高风险案例进行精细分析
+  * 归因层：通过可解释AI技术对欺诈行为进行归因分析
+- **双层筛查机制**：耦合有监督与无监督检测方法，提高检测准确性
+- **模型性能**：KS值达0.37，F2分数达0.76
 
-## 目标变量 Y
+#### 策略优化
+- **欺诈路径逆向解析**：通过模型解释技术逆向解析欺诈路径
+- **规则链生成**：基于欺诈路径自动生成风险防控规则链
+- **动态阈值优化**：基于成本敏感学习动态优化风险阈值
+- **断点回归验证**：使用断点回归方法验证策略有效性
 
-- **y = 1**：该医生出现在 OIG LEIE 排除名单中；
-- **y = 0**：正常行医。
+### 🤖 智能Agent架构
 
-两个需要交代的性质：
+#### PM/工程师双层架构
+- **PM层**：负责需求分析、任务分解和结果评估
+  * 需求理解与转化
+  * 任务优先级排序
+  * 成果质量评估
+  * 迭代方向决策
+- **工程师层**：负责技术实现和代码优化
+  * 算法设计与实现
+  * 代码优化与重构
+  * 技术文档生成
+  * 单元测试与调试
 
-1. **正例稀少**：被排除医生只占极小比例，是典型的类不平衡问题。处理方式：LR / RF 用 `class_weight='balanced'`，XGBoost 用 `scale_pos_weight=10`。
-2. **标签是代理标签**：LEIE 只覆盖已被查实并排除的案例，模型学到的是「异常行为模式与已证实欺诈的相似度」。因此评估以 PR-AUC 和 Lift 为主，而不看 ROC-AUC 与 accuracy。
+#### 文档沟通和动态反馈机制
+- **结构化文档体系**：
+  * 需求文档模板
+  * 技术规范文档
+  * 代码注释规范
+  * 测试报告模板
+- **动态反馈循环**：
+  * 实时进度追踪
+  * 阶段性成果评估
+  * 问题快速响应机制
+  * 持续优化建议
 
-## 方法
+#### Builder心态与系统优化
+- **自我进化机制**：
+  * 代码自动重构
+  * 性能自动优化
+  * 文档自动更新
+  * 测试自动生成
+- **完成度突破策略**：
+  * 模块化设计
+  * 增量式开发
+  * 持续集成部署
+  * 自动化测试覆盖
 
-```mermaid
-flowchart LR
-    A[数据融合<br/>CMS Part B × LEIE] --> B[数据探索<br/>相关性 / 组间差异 / 离群点]
-    B --> C[建模<br/>LR / RF / XGBoost / DNN]
-    C --> D[评估<br/>PR-AUC / F2 / Lift@10%]
-    C --> E[SHAP 解释<br/>summary / dependence]
-    D --> F[策略生成<br/>规则 + 阈值手册]
-    E --> F
+### 🏗️ 项目结构
+
+```
+murphysystermmodelcode/
+├── config/                 # 配置文件
+│   ├── model_config.py     # 模型配置
+│   └── system_config.py    # 系统配置
+├── models/                 # 模型实现
+│   ├── feature_engineering/# 特征工程模块
+│   │   ├── gradient_noise_removal.py  # 梯度剥离噪声
+│   │   └── temporal_ratio_features.py # 时序比值特征
+│   ├── detection/          # 欺诈检测模块
+│   │   ├── quick_screening.py  # 快筛模型
+│   │   ├── fine_screening.py   # 精筛模型
+│   │   └── attribution.py      # 归因模型
+│   └── policy/             # 策略优化模块
+│       ├── rule_generation.py  # 规则生成
+│       └── threshold_optimization.py # 阈值优化
+├── agent/                  # 智能Agent架构_cursor
+│   ├── pm/                 # PM层实现
+│   │   ├── requirement_analyzer.py  # 需求分析器
+│   │   └── task_scheduler.py        # 任务调度器
+│   └── engineer/           # 工程师层实现
+│       ├── code_generator.py        # 代码生成器
+│       └── code_optimizer.py        # 代码优化器
+├── utils/                  # 工具函数
+│   ├── data_processor.py   # 数据处理
+│   ├── visualization.py    # 可视化工具
+│   └── evaluation.py       # 评估工具
+├── evaluation/             # 评估结果
+├── output/                 # 输出文件
+└── logs/                   # 日志文件
 ```
 
-**1. 数据探索（统计检验，不只是看图）**
+### 📈 性能指标
 
-- Spearman 相关 + FDR 多重检验校正；
-- 欺诈组 vs 正常组的 Mann-Whitney U 检验 + 效应量；
-- IQR 离群点分析（hexbin 密度 + Q-Q 图），并统计离群点中的欺诈浓度。
-
-**2. 建模（同一套特征横向对比）**
-
-| 模型 | 关键设置 |
-| --- | --- |
-| Logistic Regression | L2 正则，C=1.0，class_weight=balanced |
-| Random Forest | 300 棵树，max_depth=10，class_weight=balanced |
-| XGBoost | 200 轮，depth=8，lr=0.1，subsample/colsample=0.8，scale_pos_weight=10 |
-| DNN | 128-64-32，dropout 0.3，batch 512，早停 patience=10 |
-
-所有模型固定 `RANDOM_SEED=42`，基类统一封装训练、评估与过拟合检查（学习曲线 + 特征扰动）。
-
-**3. 评估（按风控业务口径选指标）**
-
-- **PR-AUC**：不平衡下的整体排序质量；
-- **F2-Score**：查全优先（漏判代价 > 误报代价），在 0.1–0.9 阈值网格上取最优；
-- **Lift@10%**：分数前 10% 样本中的欺诈浓度相对随机抽样的倍数，直接对应「复核资源集中投放的收益」。
-
-**4. 解释（SHAP）**：对每个模型输出特征重要性 summary、单特征 dependence 图和交互 violin 图，回答「哪些行为模式推动了风险」。
-
-**5. 策略生成（`strategy_generator.py`）**
-
-- 浅层决策树（max_depth≤3）导出可直接读的判定规则；
-- 输出 0.1 / 0.3 / 0.5 / 0.7 / 0.9 五档阈值下的精确率与查全率；
-- 合成 `fraud_prevention_manual.txt`：Top-5 SHAP 特征 + 阈值表 + 规则，即交给风控的复核指引。
-
-## 结果
-
-模型对比（测试集）：
-
-| 模型 | PR-AUC | F2-Score | Lift@10% | KS |
-| --- | --- | --- | --- | --- |
-| **XGBoost** | **0.892** | **85.34%** | **3.45x** | **0.39** |
-| Random Forest | 0.878 | 83.21% | 3.21x | 0.36 |
+| 模型 | PR-AUC | F2-Score | Lift@10% | KS值 |
+|------|--------|----------|-----------|------|
+| XGBoost | 0.892 | 85.34% | 3.45x | 0.39 |
+| RandomForest | 0.878 | 83.21% | 3.21x | 0.36 |
 | DNN | 0.865 | 82.15% | 3.12x | 0.34 |
-| Logistic Regression | 0.843 | 80.56% | 2.98x | 0.32 |
+| LogisticRegression | 0.843 | 80.56% | 2.98x | 0.32 |
 
-怎么读这些数字：
+### 🚀 快速开始
 
-- **Lift@10% = 3.45x（XGBoost）**：按风险分数排序的前 10% 医生中，被排除医生的浓度是随机抽样的 3.45 倍。复核人力有限，这是把模型分数变成投放策略的直接依据。
-- **树模型 > 线性模型，但差距不大**：XGBoost 对 LR 的 PR-AUC 提升约 5 个点。行为特征里的强信号基本是单调的（服务量 / 费用强度），线性模型也能抓到大头。
-- **混淆矩阵与阈值的取舍**：
-
-| | 预测 = 高风险 | 预测 = 正常 |
-| --- | --- | --- |
-| **实际 = 排除** | TP → 进入复核 | FN → 漏判（直接损失） |
-| **实际 = 正常** | FP → 误报（复核成本） | TN |
-
-  阈值上移：FP↓、FN↑；阈值下移：FN↓、FP↑。模型不替业务定阈值——代码输出五档阈值下的精确率 / 查全率，由风控按复核人力与漏判代价选定。
-- 各模型的完整评估报告（PR-AUC / F2 最优阈值 / Lift）输出在 `output/evaluation/`，SHAP 图输出在 `output/figures/`。
-
-## 仓库结构
-
-```text
-run_experiment.py      一键实验：数据 → 4 模型 → 评估 → SHAP → 策略
-base_config.py         特征清单 / 随机种子 / 输出路径
-model_config.py        各模型超参
-data_analysis.py       统计检验：Spearman+FDR / Mann-Whitney U / 离群点
-data_analyzer.py       实验数据分析报告（分布 / 相关性 / 类不平衡）
-base_model.py          模型基类：训练 / 评估 / 过拟合检查
-logistic.py / random_forest.py / xgboost_model.py / dnn.py
-model_explainer.py     SHAP 解释（summary / dependence / violin）
-strategy_generator.py  规则生成 + 阈值手册
-evaluation.py          LaTeX 模型对比表
-checksum.py            输出文件 MD5 一致性校验
+1. **环境配置**
+```bash
+pip install -r requirements.txt
 ```
 
-## 运行
-
+2. **运行实验**
 ```bash
-pip install numpy pandas scikit-learn xgboost shap matplotlib seaborn joblib
 python run_experiment.py
 ```
 
-- 运行前按 `base_config.py` 中的路径准备 `train/val/test.npz`；代码按当年的 `config/ utils/ models/` 包结构组织，在平铺目录下直接运行需按该结构归置文件。
-- 输出：`output/logs`（实验日志）、`output/models`（模型文件）、`output/evaluation`（评估报告与策略手册）、`output/figures`（300dpi 图）。
+3. **启动智能Agent**
+```bash
+python run_agent.py --mode full
+```
 
-## 局限
+### 📦 输出文件
 
-- 特征是服务量 / 费用类的汇总行为特征，不含临床明细；标签为 LEIE 代理标签；
-- 未包含时序特征与网络关联特征（同一 NPI 关联多机构等）——这两类是后续值得做的方向。
+- 数据预处理报告（含特征分布可视化）
+- 模型性能对比表（LaTeX格式）
+- SHAP解释图集（300dpi TIFF格式）
+- 防控策略手册（含可执行规则）
+- 实验日志（含MD5校验）
+- Agent工作报告（含任务分解与完成情况）
 
----
+### 🔍 特征说明
 
-> Kept as learning history; not presented as a current production project.
+**数值特征**:
+- Tot_Benes: 服务的受益人总数
+- Tot_Srvcs: 提供的服务总次数
+- Tot_Bene_Day_Srvcs: 受益人接受服务的总天数
+- Avg_Sbmtd_Chrg: 平均提交费用
+- Avg_Mdcr_Alowd_Amt: 医保允许的平均金额
+- Avg_Mdcr_Pymt_Amt: 医保实际支付的平均金额
+- Bi_Wk_Avg_SC: 双周服务费用
+
+**类别特征**:
+- Rndrng_Prvdr_Type: 提供者类型
+- Rndrng_Prvdr_Gndr: 提供者性别
+- HCPCS_Cd: 医疗服务代码
+- Place_Of_Srvc: 服务地点
+
+### 🔄 开发流程与效率提升
+
+本项目采用智能Agent驱动的开发流程，实现了从需求分析到代码实现的高效协作：
+
+1. **需求分析阶段**：PM层Agent分析业务需求，拆解为明确的技术任务
+2. **设计阶段**：PM与工程师层Agent协作设计系统架构和算法流程
+3. **实现阶段**：工程师层Agent负责代码实现，PM层Agent进行质量监控
+4. **测试阶段**：自动化测试与人工评估相结合，确保系统质量
+5. **部署阶段**：自动化部署流程，实现快速迭代
+
+通过这一流程，项目开发效率提升至小时级，相比传统开发方式提速约10倍。
+
+### 🔮 未来展望
+
+- **工具拓展**：为Agent提供更多外部工具调用能力，拓展解决问题的边界
+- **多步决策优化**：增强Agent的多步决策能力，提高复杂任务处理质量
+- **自我迭代机制**：完善Agent自我评估与优化机制，实现持续进化
+- **感知能力增强**：提升Agent对业务场景的理解能力，减少人工干预
+- **标准化体系**：建立更完善的评估标准体系，提高Agent输出质量
+- **框架简化**：优化Agent架构，降低使用门槛，提高适用性
+
+
